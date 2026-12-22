@@ -43,6 +43,20 @@ iifa works with no model at all. Each model you add buys something precise:
 
 There is no tier 1, on purpose: the table names only what a dependency buys.
 
+Keyword search leaves out a question's function words ("the", "le", "der"
+and the like) when it can tell the question's language: a fact does not
+match a question because both say "is". A question too short to tell keeps
+every word; a word that is the name of someone or something memory knows
+("Will") stays, as does a word written with a capital inside a sentence; and
+a question made of function words only keeps them all.
+
+A plural finds its singular and back ("antibiotique" finds "antibiotiques",
+"work" finds "works"), by one light rule the same in every language: a final
+s or the x of "eaux" goes, never into a function word or another word
+("pars" is not "par", "mois" is not "moi"), and never for a word written
+with a capital or the name of something memory knows. Every word is still
+found as written too.
+
 **No model is ever called while your agent waits.** Recall, expand, the
 profile block and turn recording never call a model, whatever the tier. Model
 work happens in the background, under the rules of the next sections.
@@ -61,8 +75,8 @@ A recall takes a question and a budget in tokens, and returns handles:
     {
       "id": "fact_01H…",
       "kind": "fact",
-      "title": "Karim — works on the solar project",
-      "line": "Since 2026-03, leads installation planning.",
+      "title": "Karim",
+      "line": "Leads the installation planning of the solar project.",
       "why": "edge path: Solar project ←works_on— Karim; query term 'solar'",
       "age_days": 12,
       "expand_tokens": 140,
@@ -84,6 +98,10 @@ Three promises hold on every call:
 - Nothing is cut in the middle. An item fits whole or is left out; `omitted`
   says how many were left out.
 - If nothing fits, `items` is empty and `reason` says why.
+
+A handle sends its text once: a fact's `line` is its statement and its
+`title` the name of its subject, empty when the fact has none (or one you
+may not see); a node's `title` is its name and its `line` its summary.
 
 A fact that is not the owner's own words also says where it came from, in
 `from`: `"assistant"`, or what was read — its kind, the host or file name,
@@ -323,6 +341,12 @@ one. Nothing is overwritten: `POST /v1/at` answers what was known on any date.
   shown, searched or sent to a model. Across languages, two values whose
   forms agree are linked as one value, without asking the model again.
   Forms that differ prove nothing, so a form never closes a fact.
+- With `cues` switched on, the model also gives each fact a few words for
+  the situations it serves in and the people one would be talking to then
+  ("plumber", "frozen pipes" for "Lucas turns off the chalet's water before
+  leaving"). They are searched and embedded with the fact, never shown,
+  compared or sent to a model, so a question that shares no word with the
+  fact can still find it.
 
 **What was observed is true at a date.** "The item is out of stock", read by a
 tool last week, says nothing about the stock today. A fact about the state

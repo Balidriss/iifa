@@ -53,8 +53,8 @@ CONTROL = "/_fake/"
 HANDLE = {
     "id": "fact_01J8Z3M4Q5R6S7T8V9W0X1Y2Z3",
     "kind": "fact",
-    "title": "Karim — leads the solar installation planning",
-    "line": "Since 2026-03, leads installation planning.",
+    "title": "Karim",
+    "line": "Leads the installation planning of the solar project.",
     "why": "query term 'solar'",
     "age_days": 12,
     "expand_tokens": 140,
@@ -122,7 +122,7 @@ QUEUE = {"depth": 1, "mode": "auto"}
 
 HEALTH_BODY = {
     "status": "ok",
-    "version": "0.1.0a4",
+    "version": "0.1.0a5",
     "tier": 0,
     "backends": {"chat": None, "embeddings": None},
     "queue": {

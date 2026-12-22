@@ -787,6 +787,8 @@ def _scrub_facts(
                 dropped += 1  # the words of the value are in the fact: it may hold them
                 continue
             fact.attribute, fact.value, fact.value_norm = None, None, None
+        # a cue is the model's word, never the owner's: any secret drops it
+        fact.cues = [cue for cue in fact.cues if not carries(cue, secrets)]
         mine = owned is not None and owned(fact)
         held = strong if mine else secrets
         if _fact_carries(fact, held):

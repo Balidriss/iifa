@@ -87,6 +87,12 @@ def test_async_client_round_trip(app: FastAPI) -> None:
             assert gone["removed"]["nodes"] == 1
             stats = await memory.stats()
             assert stats["counts"]["nodes"] == 1
+            preview = await memory.forget_scope("user:alice", dry_run=True)
+            assert preview["dry_run"] is True and preview["removed"]["nodes"] == 1
+            assert (await memory.stats())["counts"]["nodes"] == 1
+            emptied = await memory.forget_scope("user:alice")
+            assert emptied["removed"] == preview["removed"]
+            assert (await memory.stats())["counts"]["nodes"] == 0
 
     run(scenario())
 

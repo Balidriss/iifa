@@ -48,6 +48,7 @@ SAMPLES: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {
     ("POST", "/v1/archive"): ("/v1/archive", {"json": {"id": FACT}}),
     ("POST", "/v1/restore"): ("/v1/restore", {"json": {"id": FACT}}),
     ("POST", "/v1/forget"): ("/v1/forget", {"json": {"id": FACT}}),
+    ("POST", "/v1/forget/scope"): ("/v1/forget/scope", {"json": {"scope": "user:alice"}}),
     ("PATCH", "/v1/facts/{fact_id}"): (f"/v1/facts/{FACT}", {"json": {"pinned": True}}),
     ("PATCH", "/v1/nodes/{node_id}"): (f"/v1/nodes/{NODE}", {"json": {"name": "x"}}),
     ("POST", "/v1/nodes/merge"): ("/v1/nodes/merge", {"json": {"keep": NODE, "absorb": NODE}}),

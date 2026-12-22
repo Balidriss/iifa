@@ -61,9 +61,12 @@ def within(scope: str, bound: str) -> bool:
     return bound in (ROOT_SCOPE, scope) or scope.startswith(bound + "/")
 
 
-def _like_pattern(prefix: str) -> str:
-    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return escaped + "/%"
+def _below(root: str) -> tuple[str, str]:
+    """The half-open range holding exactly the paths below ``root``: those
+    that start with ``root/``. ``0`` is the character after ``/``. A range,
+    not ``LIKE``: SQLite's ``LIKE`` folds ASCII case, and ``user:Alice`` is
+    not ``user:alice``; the comparison is the column's, byte for byte."""
+    return root + "/", root + "0"
 
 
 @dataclass(frozen=True)
@@ -115,8 +118,8 @@ class Visibility:
             clauses.append(f"{column} IN ({','.join('?' for _ in self.exact)})")
             params.extend(self.exact)
         for root in self.subtrees:
-            clauses.append(f"{column} LIKE ? ESCAPE '\\'")
-            params.append(_like_pattern(root))
+            clauses.append(f"({column} >= ? AND {column} < ?)")
+            params.extend(_below(root))
         if not clauses:
             return "0", []
         return "(" + " OR ".join(clauses) + ")", params

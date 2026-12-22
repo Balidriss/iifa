@@ -192,7 +192,7 @@ def test_p9_fact_of_an_invisible_node_never_identifies_the_node(client: TestClie
         headers=auth("alice"),
     ).json()
     assert [i["id"] for i in body["items"]] == [shared.json()["fact"]["id"]]
-    assert body["items"][0]["title"] == "budget approved"  # no "Zorblax — " prefix
+    assert body["items"][0]["title"] == ""  # the invisible subject is not named
     expanded = client.post(
         "/v1/expand",
         json={"scope": "user:alice", "ids": [shared.json()["fact"]["id"]]},
@@ -347,3 +347,38 @@ def test_p9_a_rescoped_fact_moves_its_statistics_with_it(
     assert moved.id not in {
         p.doc_id for p in store.postings(["review"], Visibility.of_scope("user:bob"))
     }
+
+
+def test_p9_a_name_only_an_invisible_node_holds_keeps_no_function_word(
+    client: TestClient,
+) -> None:
+    """A function word stays a query term when it is a visible node's name;
+    a node the reader cannot see names nothing, so it cannot change a term,
+    a score or a ``why``."""
+    store: Store = client.app.state.store  # type: ignore[attr-defined]
+    remember(client, "Will is a neighbour", scope="user:bob", node={"name": "Will"})
+    remember(client, "The birthday party of will is in May", scope="user:alice")
+
+    def whys() -> list[str]:
+        body = client.post(
+            "/v1/recall",
+            json={"scope": "user:alice", "query": "when is the birthday of will"},
+            headers=auth("alice"),
+        ).json()
+        return [i["why"] for i in body["items"]]
+
+    assert whys() == ["query term 'birthday'"]
+    assert store.names_among(["will"], ALICE) == set()
+    assert store.names_among(["will"], Visibility.of_scope("user:bob")) == {"will"}
+    # the same name, visible: the word is a term again
+    remember(client, "Will lives upstairs", scope="user:alice", node={"name": "Will"})
+    assert store.names_among(["will"], ALICE) == {"will"}
+    assert any("'will'" in why for why in whys())
+
+
+def test_p9_names_are_looked_up_in_batches_and_only_where_visible(store: Store) -> None:
+    """More words than one query may carry: every batch keeps the view."""
+    store.create_node(scopes=["user:alice"], name="the who", kind="group")
+    store.create_node(scopes=["user:bob"], name="la rochelle", kind="place")
+    words = [f"word {i}" for i in range(1000)] + ["the who", "la rochelle"]
+    assert store.names_among(words, ALICE) == {"the who"}

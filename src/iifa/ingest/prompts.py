@@ -160,6 +160,30 @@ VALUE_NORM_LINE = (
     "stays in the target language above, like the statement."
 )
 
+CUES_LINE = (
+    'To every fact, also add "cues": 3 to 8 short words or two-word phrases that a later '
+    "request would use when this fact should be remembered, even when the request shares no "
+    "word with the statement: the situations, places and things it matters for, and the "
+    "people one would be talking to then, by their role (a doctor, a relative, a shop), "
+    "never by a person's name. They are only used to find the fact, never shown."
+)
+
+
+def cues_line(languages: Sequence[str], forced: str | None) -> str:
+    """The cues line, with the language its cues are written in: the one
+    target the language line names (never "not even in English" to an English
+    target), or each statement's own when the source mixes languages."""
+    target = forced or (languages[0] if len(languages) == 1 else None)
+    if target is None:
+        where = "Write each fact's cues in the language of its statement, never in another one."
+    else:
+        where = (
+            f"Write them in {describe([target])}, the target language above, like the "
+            f"statement. {_never_translate(target)}"
+        )
+    return f"{CUES_LINE} {where}"
+
+
 SECRETS_LINE = (
     "A password, a passcode or PIN, a one-time or verification code, a recovery code, an API "
     "key, a token or a private key is never memory: never write its value in a statement, a "
@@ -218,6 +242,7 @@ def extraction_messages(
     assistant: str | None = None,
     external: bool = False,
     value_norm: bool = False,
+    cues: bool = False,
     intent: bool = False,
     session: str | None = None,
     agent: str | None = None,
@@ -228,7 +253,7 @@ def extraction_messages(
     ``owner``: the scope's declared owner; ``assistant``: the name its
     assistant's part is labelled with; ``external``: the source holds
     content from outside the conversation (P6); ``value_norm``: ask for each value's
-    comparison form; ``intent``: ask for the frame, modality and
+    comparison form; ``cues``: ask for each fact's cues; ``intent``: ask for the frame, modality and
     duration; ``session``: what the session's state shows,
     placed before the source between its own markers; ``agent``: the self's
     name in the agent perspective, None for the user perspective;
@@ -249,6 +274,8 @@ def extraction_messages(
         system.append(_assistant_line(assistant))
     if value_norm:
         system.append(VALUE_NORM_LINE)
+    if cues:
+        system.append(cues_line(languages, forced_language))
     if external:
         system.append(EXTERNAL_LINE)
     if intent:

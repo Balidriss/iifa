@@ -176,6 +176,7 @@ order holds while you page; a new walk shows what came since.
 | `POST /corrections/{id}/undo` | write (**review** for a merge) | revert a correction exactly (an edge decision: the edge is proposed again, or live again); 409 `depends` naming the records when a later write depends on it (undo the later one first) |
 | `POST /archive`, `POST /restore` | write | hide a record everywhere, and bring it back unchanged |
 | `POST /forget` | **forget** | delete for good, with counts of what went; also takes, as `id`, the `job_id` (`job_...`) of a turn or a compaction that has not run yet (the job and its text are deleted; `started: true` when it ran before, failed or interrupted, and may have written; 409 once it runs or has run: forget its source) |
+| `POST /forget/scope` | **forget** | delete for good everything `scope` and the scopes below it hold, in one transaction: records, session state, jobs that have not run, probe sets, dream runs. The token must be bound to the scope or above it. A record that also belongs to a scope outside goes too and is counted in `shared`. `dry_run: true` answers with the same counts and changes nothing. 409 `scope_busy` while a job of the scope is running |
 
 ```bash
 curl -s -H "$H" -H "$J" localhost:8765/v1/remember -d '{

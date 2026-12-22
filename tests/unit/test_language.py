@@ -9,6 +9,7 @@ from iifa.language import (
     UNDETERMINED,
     describe,
     detect,
+    foreign_phrase,
     is_code,
     language_name,
     language_of_span,
@@ -158,3 +159,40 @@ def test_helpers() -> None:
     assert is_code("fr") and is_code("ast") and not is_code("FR") and not is_code("french")
     counts = script_counts("Karim كريم 卡里姆 123")
     assert counts["latin"] == 5 and counts["arabic"] == 4 and counts["han"] == 3
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("plombier", "fr"),  # a lone noun: nothing to tell
+        ("gel des tuyaux", "fr"),
+        ("la farmacia", "es"),  # "la" is French too: one word names nothing
+        ("cita de médico", "es"),  # an accent is shared: never counted here
+        ("la spesa", "it"),
+        ("il dentista", "it"),
+        ("de tandarts", "nl"),
+        ("аптека", "uk"),  # a short Ukrainian word reads as Russian
+        ("کتاب", "fa"),  # a short Persian word reads as Arabic
+        ("歯医者", "ja"),  # kanji alone read as Chinese
+        ("the plumber", "fr"),  # one English word: nothing to tell
+        ("pipes", "und"),  # nothing expected: nothing judged
+        ("водопроводчик", "und"),
+    ],
+)
+def test_a_short_phrase_is_not_foreign_without_evidence(phrase: str, expected: str) -> None:
+    assert not foreign_phrase(phrase, expected)
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("водопроводчик", "fr"),  # another script
+        ("plumber", "ru"),
+        ("to the plumber", "fr"),  # two English function words
+        ("chez le plombier", "en"),
+    ],
+)
+def test_a_short_phrase_in_another_script_or_on_two_words_is_foreign(
+    phrase: str, expected: str
+) -> None:
+    assert foreign_phrase(phrase, expected)

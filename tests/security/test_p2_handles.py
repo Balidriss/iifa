@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -68,3 +70,20 @@ def test_p2_node_handles_carry_size_and_count_not_facts(client: TestClient, cloc
     node = next(i for i in body["items"] if i["kind"] == "node")
     assert node["title"] == "Karim" and node["line"] == "An electrician in Lyon"
     assert "facts" not in node and node["expand_tokens"] > 0
+
+
+def test_p2_a_fact_handle_sends_its_statement_once(client: TestClient) -> None:
+    """The title names the subject; the line carries the statement, which no
+    other field of the handle repeats."""
+    free = remember(client, "Allergic to penicillin since childhood")
+    owned = remember(client, "Karim prefers trains to planes", node={"name": "Karim"})
+    body = client.post(
+        "/v1/recall",
+        json={"scope": "user:alice", "query": "penicillin trains", "budget_tokens": 2000},
+    ).json()
+    by_id = {i["id"]: i for i in body["items"]}
+    alone, karim = by_id[free["fact"]["id"]], by_id[owned["fact"]["id"]]
+    assert (alone["title"], alone["line"]) == ("", "Allergic to penicillin since childhood")
+    assert (karim["title"], karim["line"]) == ("Karim", "Karim prefers trains to planes")
+    for handle, statement in ((alone, "Allergic to penicillin"), (karim, "prefers trains")):
+        assert json.dumps(handle).count(statement) == 1

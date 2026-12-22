@@ -92,6 +92,7 @@ from iifa.language import (
     UNDETERMINED,
     detect,
     fold,
+    foreign_phrase,
     language_of_span,
     languages_present,
     main_script,
@@ -167,6 +168,24 @@ class Owner:
     aliases: tuple[str, ...] = ()
 
 
+# what cues add to an extraction answer's bound: a base, and per source token
+CUES_BASE_TOKENS = 256
+CUES_TOKENS_PER_SOURCE_TOKEN = 1.0
+
+
+def _expected(text: str, span: tuple[int, int] | None, forced: str | None) -> str:
+    """The language a fact must be written in: the scope's forced one, else
+    its source span's (the whole source's when it has none)."""
+    return forced or (language_of_span(text, *span) if span else detect(text))
+
+
+def _cues_in(cues: Sequence[str], expected: str) -> list[str]:
+    """The cues written in the language the prompt asked for, the one the
+    statement is judged against (P12): a cue ``foreign_phrase`` places
+    elsewhere goes; one it cannot place (a lone noun: "plombier") stays."""
+    return [cue for cue in cues if not foreign_phrase(cue, expected)]
+
+
 @dataclass(frozen=True)
 class PipelineConfig:
     """What the write path is allowed to do and how far (P12)."""
@@ -205,6 +224,7 @@ class PipelineConfig:
     replacement_question: bool = True  # on by default (measured)
     restatement_question: bool = True  # a value told again in other words
     value_norm: bool = False  # ask and compare each value's comparison form
+    cues: bool = False  # ask each fact's cues: searched and embedded, never shown
     # intent before content (frame, modality, duration) and the session
     # state it needs; a session nobody ends closes after this idle time
     intent: bool = True
@@ -224,7 +244,12 @@ class PipelineConfig:
         plus a multiple of the source's estimated tokens (an answer quotes its
         source), never above ``answer_max_tokens``."""
         tokens = _ESTIMATOR.count(source)
-        wanted = self.answer_base_tokens + math.ceil(self.answer_tokens_per_source_token * tokens)
+        per_token = self.answer_tokens_per_source_token
+        base = self.answer_base_tokens
+        if self.cues:  # every fact also lists up to eight short cues
+            per_token += CUES_TOKENS_PER_SOURCE_TOKEN
+            base += CUES_BASE_TOKENS
+        wanted = base + math.ceil(per_token * tokens)
         return min(self.answer_max_tokens, wanted)
 
     def adjudication_cap(self, mentions: int) -> int:
@@ -763,6 +788,7 @@ class Extractor:
                     assistant=self.config.assistant(self.scopes),
                     external=any(p.provenance == EXTERNAL for p in self.source.parts),
                     value_norm=self.config.value_norm,
+                    cues=self.config.cues,
                     intent=self.config.intent,
                     session=self._session_block,
                     agent=self.agent.name if self.agent is not None else None,
@@ -2268,6 +2294,7 @@ class Extractor:
             value_norm=fact.value_norm if self.config.value_norm and fact.value else None,
             observed_at=self._read_at if observed else None,
             activities=activities,
+            cues=self._cues(fact, text, forced, fate),
         )
         self._count_written(fate, conflicts_with)
         report.activity_linked += bool(activities)
@@ -2511,6 +2538,14 @@ class Extractor:
         if conflicts_with:
             report.facts_conflict += 1
 
+    def _cues(self, fact: ProposedFact, text: str, forced: str | None, fate: _Fate) -> list[str]:
+        """The cues a written fact keeps: none when they are off, none for
+        words read rather than said (a page must not decide what its fact is
+        found for, P6), and only those in the language it was asked in (P12)."""
+        if not self.config.cues or fate.provenance not in (OWNER, ASSISTANT):
+            return []
+        return _cues_in(fact.cues, _expected(text, fate.span, forced))
+
     def _flags(
         self,
         fact: ProposedFact,
@@ -2521,7 +2556,7 @@ class Extractor:
     ) -> list[str]:
         """P12's flag when the statement is not in its source's language, and
         ``speaker`` on a free fact about the person speaking."""
-        expected = forced or (language_of_span(text, *span) if span else detect(text))
+        expected = _expected(text, span, forced)
         flags: list[str] = []
         if writing_mismatch(fact.statement, expected):
             flags.append(LANGUAGE_MISMATCH)

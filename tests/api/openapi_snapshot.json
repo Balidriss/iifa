@@ -515,6 +515,29 @@
         "title": "ForgetRequest",
         "type": "object"
       },
+      "ForgetScopeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "description": "Count what would be removed and change nothing.",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "scope": {
+            "description": "The scope to empty, with every scope below it.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "ForgetScopeRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1953,7 +1976,7 @@
   "info": {
     "description": "Rich long-term memory for your agent, delivered under a token budget you set.",
     "title": "iifa",
-    "version": "0.1.0a4"
+    "version": "0.1.0a5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3096,6 +3119,47 @@
           }
         },
         "summary": "Forget"
+      }
+    },
+    "/v1/forget/scope": {
+      "post": {
+        "description": "P5: everything a scope and the scopes below it hold, forgotten in one\ntransaction; with ``dry_run``, the counts only.",
+        "operationId": "forget_scope_v1_forget_scope_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgetScopeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Forget Scope V1 Forget Scope Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget Scope"
       }
     },
     "/v1/health": {

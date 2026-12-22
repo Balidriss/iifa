@@ -18,6 +18,7 @@ from iifa.api.schemas import (
     ExpandRequest,
     FactPatch,
     ForgetRequest,
+    ForgetScopeRequest,
     LinkRequest,
     NodeMerge,
     NodePatch,
@@ -65,6 +66,7 @@ from iifa.store.repo import (
     NotFound,
     ProposalDecided,
     ProposalNotApplicable,
+    ScopeBusy,
     ScopeMismatch,
     Store,
     checked_name,
@@ -842,6 +844,32 @@ def _forget_job(request: Request, principal: auth.Principal, job_id: str) -> dic
         raise HTTPException(409, reason) from exc
     log.event("forget", record=job_id, removed_jobs=1, started=dropped.started)
     return {"id": job_id, "removed": {"jobs": 1}, "started": dropped.started}
+
+
+@router.post("/forget/scope")
+def forget_scope(
+    request: Request,
+    body: ForgetScopeRequest,
+    principal: Annotated[auth.Principal, auth.declare("POST", "/v1/forget/scope", "forget")],
+) -> dict[str, Any]:
+    """P5: everything a scope and the scopes below it hold, forgotten in one
+    transaction; with ``dry_run``, the counts only."""
+    if not principal.may_write([body.scope]):
+        raise HTTPException(403, "scope outside the token's scopes")
+    try:
+        removed = _store(request).forget_scope(body.scope, dry_run=body.dry_run)
+    except ScopeBusy as exc:
+        raise HTTPException(
+            409,
+            {
+                "reason": "scope_busy",
+                "message": "a job of this scope is running: cancel the run or wait for it to end",
+            },
+        ) from exc
+    log.event(
+        "forget_scope", dry_run=body.dry_run, **{f"removed_{k}": v for k, v in removed.items()}
+    )
+    return {"scope": body.scope, "dry_run": body.dry_run, "removed": removed}
 
 
 @router.patch("/facts/{fact_id}")

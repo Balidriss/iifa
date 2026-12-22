@@ -7,9 +7,40 @@ pre-releases (0.1.0a1).
 
 ## Unreleased
 
+## 0.1.0a5 — 2026-12-22
+
+### Breaking
+- A fact's handle sends its statement once: `title` is the name of its
+  subject (empty when it has none) and `line` the statement. A client that
+  read the statement from `title` must read `line`; more facts fit a budget.
+
+### Added
+- `POST /v1/forget/scope` deletes for good everything a scope and the scopes
+  below it hold, in one call; `dry_run` counts what would go and changes
+  nothing. In the Python client: `forget_scope`.
+- `[extraction] cues` (`IIFA_CUES`, off by default): the model also gives
+  each fact a few words for the situations it serves in, searched and
+  embedded with it and never shown, so a question that shares no word with
+  a fact ("the plumber comes tomorrow") can still find it. Needs schema
+  version 20 (applied at start).
+
+### Fixed
+- A plural and its singular did not find each other ("antibiotiques" and
+  "antibiotique", "works" and "work"). Keywords now also match the singular,
+  never turning a name or a verb into another word ("Lucas", "pars").
+- A question's function words ("le", "est", "the") made facts that shared
+  only them rank ahead of the fact closest in meaning. They are left out of
+  the question's keywords when its language can be told; a known name spelt
+  like one ("Will") stays.
+- A subtree (`subtree` in a read, a dream's scope) took in scopes whose name
+  differed from the root's only by ASCII case (`user:Alice` under
+  `user:alice`). A scope is now matched by its exact name everywhere.
+
 ### Changed
 - The twelve principles are in `docs/principles.md` and the security
   checklist in `tests/security/CHECKLIST.md`.
+- The first start after the upgrade rebuilds the keyword index of the facts
+  already stored, once, so that plurals are found in them too.
 
 ## 0.1.0a4 — 2026-11-24
 

@@ -20,7 +20,7 @@ from typing import Any
 from iifa import vectors
 from iifa.ids import kind_of, new_id
 from iifa.names import InvalidName, require_name
-from iifa.recall.tokenizer import normalize, tokenize
+from iifa.recall.tokenizer import normalize, plural_forms, tokenize
 from iifa.scopes import Visibility, validate_scope, within
 from iifa.store.checkpoint import DEFAULT_INTERVAL, Checkpointer
 from iifa.store.connection import BACKSTOP_AUTOCHECKPOINT_PAGES, open_database
@@ -61,6 +61,9 @@ FACT_PAYLOAD_KEYS = (
 # the embedded facets of a record
 TEXT, NAME, SUMMARY = "text", "name", "summary"
 REINDEX_NODES = "reindex_nodes"  # service_state mark set by migration 11
+# what a fact's lexical document holds: a store indexed under another
+# version has every fact reindexed once at open (cues, marked singulars)
+FACT_INDEX, FACT_INDEX_VERSION = "fact_index", "2"
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,42 @@ DEFAULT_NODE_INDEX_LIMIT = 5000
 
 class NotFound(LookupError):
     """No such record, or none the caller may see."""
+
+
+class ScopeBusy(RuntimeError):
+    """A job of the scope is running: what it reads would be written back
+    after the scope was forgotten."""
+
+
+class _DryRun(Exception):
+    """Raised inside a transaction to roll back what a dry run did."""
+
+
+# Every count ``forget_scope`` answers with, so the answer has one shape.
+SCOPE_COUNTS = (
+    "nodes",
+    "facts",
+    "edges",
+    "sources",
+    "proposals",
+    "vectors",
+    "probes_deleted",
+    "probe_sets",
+    "sessions",
+    "session_facts",
+    "session_turns",
+    "jobs",
+    "dream_runs",
+    "dream_ops_wiped",
+    "adjudications_deleted",
+    "corrections_wiped",
+    "shared",
+)
+# the queue's statuses and two of its kinds, as ``iifa.ingest`` writes them
+_JOB_RUNNING = "running"
+_JOBS_WAITING = ("pending", "failed")
+_JOB_EMBED = "embed"
+_JOB_DREAM = "dream"
 
 
 class ProposalDecided(ValueError):
@@ -152,6 +191,14 @@ class CorpusStats:
     avg_length: float
 
 
+def embedded_text(statement: str, cues: str | None) -> str:
+    """What a fact's vector embeds: its statement, then its cues (one per
+    line as stored) after a semicolon each."""
+    if not cues:
+        return statement
+    return " ; ".join([statement, *cues.split("\n")])
+
+
 def utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -162,6 +209,9 @@ def _iso(moment: datetime) -> str:
 
 def _ph(values: Sequence[object]) -> str:
     return ",".join("?" for _ in values)
+
+
+NAME_BATCH = 400  # names looked up in one query (SQLite caps its parameters)
 
 
 def _visible(view: Visibility, record_column: str) -> tuple[str, list[str]]:
@@ -234,6 +284,7 @@ class Store:
             with self._lock:
                 migrate(self._conn)
                 self._reindex_marked_nodes()
+                self._reindex_stale_facts()
             if background:
                 self._checkpointer = Checkpointer(
                     path,
@@ -518,6 +569,48 @@ class Store:
                 return None
             nodes = self._nodes_from_rows(rows)
             return min(nodes, key=lambda n: (view.rank(n.scopes), n.created_at, n.id))
+
+    def names_among(self, words: Iterable[str], view: Visibility) -> set[str]:
+        """The ``words`` (normalised) that are the whole name or an alias of a
+        visible, live node, looked up by batches of ``NAME_BATCH``; a node the
+        view cannot see names nothing (P9)."""
+        wanted = sorted({w for w in words if w})
+        found: set[str] = set()
+        with self._lock:
+            vis, params = _visible(view, "n.id")
+            for first in range(0, len(wanted), NAME_BATCH):
+                batch = wanted[first : first + NAME_BATCH]
+                marks = ",".join("?" * len(batch))
+                rows = self._execute(
+                    f"SELECT n.name_norm AS form FROM nodes n WHERE n.archived_at IS NULL"  # noqa: S608
+                    f" AND n.name_norm IN ({marks}) AND {vis}"
+                    " UNION SELECT a.alias_norm FROM node_aliases a"
+                    " JOIN nodes n ON n.id = a.node_id"
+                    f" WHERE n.archived_at IS NULL AND a.alias_norm IN ({marks}) AND {vis}",
+                    (*batch, *params, *batch, *params),
+                ).fetchall()
+                found.update(r["form"] for r in rows)
+        return found
+
+    def name_words_among(self, words: Iterable[str], view: Visibility) -> set[str]:
+        """The ``words`` (normalised) that are one word of the name or an alias
+        of a visible, live node ("luca" for Luca Rossi); a node the view
+        cannot see names nothing (P9)."""
+        found: set[str] = set()
+        with self._lock:
+            vis, params = _visible(view, "n.id")
+            for word in sorted({w for w in words if w}):
+                hit = self._execute(
+                    "SELECT 1 FROM nodes n WHERE n.archived_at IS NULL"  # noqa: S608
+                    f" AND instr(' ' || n.name_norm || ' ', ?) > 0 AND {vis}"
+                    " UNION ALL SELECT 1 FROM node_aliases a JOIN nodes n ON n.id = a.node_id"
+                    f" WHERE n.archived_at IS NULL AND instr(' ' || a.alias_norm || ' ', ?) > 0"
+                    f" AND {vis} LIMIT 1",
+                    (f" {word} ", *params, f" {word} ", *params),
+                ).fetchone()
+                if hit is not None:
+                    found.add(word)
+        return found
 
     def update_node(
         self,
@@ -869,11 +962,14 @@ class Store:
         value_norm: str | None = None,
         observed_at: str | None = None,
         activities: Sequence[str] = (),
+        cues: Sequence[str] = (),
     ) -> Fact:
         """``value_norm``: the value's comparison form, kept beside the
         fact and read only by ``value_norms``: never part of the record, never
         indexed. ``activities``: the task nodes it was learnt or done during,
-        links beside its subject."""
+        links beside its subject. ``cues``: the situations it serves in, read
+        only into its lexical document and its embedded text."""
+        stored_cues = "\n".join(cues) or None
         fact_id = new_id("fact")
         now = self.now()
         with self._lock, self._transaction():
@@ -883,9 +979,10 @@ class Store:
                 "INSERT INTO facts (id, node_id, statement, attribute, value, valid_from, valid_to,"
                 " origin, confidence, source_id, excerpt_start, excerpt_end, pinned, flags,"
                 " external_id, created_at, updated_at, language, conflicts_with, same_as,"
-                " provenance, part_kind, part_ref, read_at, proposal_id, value_norm, observed_at)"
+                " provenance, part_kind, part_ref, read_at, proposal_id, value_norm, observed_at,"
+                " cues)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                " ?, ?, ?)",
+                " ?, ?, ?, ?)",
                 (
                     fact_id,
                     node_id,
@@ -914,6 +1011,7 @@ class Store:
                     proposal_id,
                     value_norm or None,
                     observed_at,
+                    stored_cues,
                 ),
             )
             for activity_id in dict.fromkeys(activities):
@@ -924,13 +1022,29 @@ class Store:
             unique = self._set_scopes(fact_id, scopes)
             if node_id is not None:
                 self._execute("UPDATE nodes SET updated_at = ? WHERE id = ?", (now, node_id))
-            self._index(fact_id, "fact", self._fact_text(statement, attribute, value), unique)
+            self._index_fact(fact_id, statement, attribute, value, stored_cues, unique)
             self._refresh_hidden(fact_id, "fact")
             return self.get_fact(fact_id)
 
-    @staticmethod
-    def _fact_text(statement: str, attribute: str | None, value: str | None) -> str:
-        return " ".join(part for part in (statement, attribute, value) if part)
+    def _index_fact(
+        self,
+        fact_id: str,
+        statement: str,
+        attribute: str | None,
+        value: str | None,
+        cues: str | None,
+        scopes: Sequence[str],
+    ) -> None:
+        """A fact's lexical document: its statement, key, value and cues, then
+        the singulars of their plurals (``plural_forms``). Its length is the
+        length of what was said alone: cues and singulars help a fact be found
+        and must not make it weigh less on its own words (BM25's length norm)."""
+        said = " ".join(part for part in (statement, attribute, value) if part)
+        text = f"{said} {cues}" if cues else said
+        singulars = plural_forms(text)
+        if singulars:
+            text = f"{text} {' '.join(singulars)}"
+        self._index(fact_id, "fact", text, scopes, ntok=len(tokenize(said)))
 
     def get_fact(self, fact_id: str) -> Fact:
         """Any fact by id, archived or not, whatever its scopes (internal use)."""
@@ -963,8 +1077,15 @@ class Store:
             if scopes is not None and tuple(sorted(set(scopes))) != fact.scopes:
                 self._replace_scopes(fact_id, scopes)
                 self._unindex(fact_id)
-                text = self._fact_text(fact.statement, fact.attribute, fact.value)
-                self._index(fact_id, "fact", text, self.scopes_of(fact_id))
+                row = self._execute("SELECT cues FROM facts WHERE id = ?", (fact_id,)).fetchone()
+                self._index_fact(
+                    fact_id,
+                    fact.statement,
+                    fact.attribute,
+                    fact.value,
+                    row["cues"],
+                    self.scopes_of(fact_id),
+                )
             if node_id is not None:
                 self._execute("UPDATE nodes SET updated_at = ? WHERE id = ?", (now, node_id))
             self._refresh_hidden(fact_id, "fact")
@@ -1561,12 +1682,12 @@ class Store:
         """What the facet of a LIVE record embeds now, or None."""
         if facet == TEXT:
             row = self._execute(
-                "SELECT f.statement FROM facts f LEFT JOIN nodes n ON n.id = f.node_id"
+                "SELECT f.statement, f.cues FROM facts f LEFT JOIN nodes n ON n.id = f.node_id"
                 " WHERE f.id = ? AND f.archived_at IS NULL AND f.valid_to IS NULL"
                 " AND (f.node_id IS NULL OR n.archived_at IS NULL)",
                 (record_id,),
             ).fetchone()
-            return None if row is None else str(row[0])
+            return None if row is None else embedded_text(row["statement"], row["cues"])
         row = self._execute(
             "SELECT * FROM nodes WHERE id = ? AND archived_at IS NULL", (record_id,)
         ).fetchone()
@@ -1596,14 +1717,18 @@ class Store:
         out: list[PendingVector] = []
         with self._lock:
             facts = self._execute(
-                "SELECT f.id, f.statement FROM facts f LEFT JOIN nodes n ON n.id = f.node_id"
+                "SELECT f.id, f.statement, f.cues FROM facts f"
+                " LEFT JOIN nodes n ON n.id = f.node_id"
                 " LEFT JOIN vectors v ON v.record_id = f.id AND v.facet = ? AND v.model = ?"
                 " WHERE f.archived_at IS NULL AND f.valid_to IS NULL"
                 " AND (f.node_id IS NULL OR n.archived_at IS NULL) AND v.record_id IS NULL"
                 " ORDER BY f.id LIMIT ?",
                 (TEXT, model, limit),
             ).fetchall()
-            out.extend(PendingVector(r["id"], TEXT, r["statement"]) for r in facts)
+            out.extend(
+                PendingVector(r["id"], TEXT, embedded_text(r["statement"], r["cues"]))
+                for r in facts
+            )
             rows = self._execute(
                 "SELECT n.* FROM nodes n WHERE n.archived_at IS NULL AND ("
                 " NOT EXISTS (SELECT 1 FROM vectors v WHERE v.record_id = n.id AND v.facet = ?"
@@ -2825,6 +2950,168 @@ class Store:
             self._scrub()
         return counts
 
+    def forget_scope(self, scope: str, *, dry_run: bool = False) -> dict[str, int]:
+        """Irreversible hard delete of everything ``scope`` and the scopes below
+        it hold (P5), in one transaction: each node, fact, edge, source and
+        proposal with a scope there is forgotten as ``forget`` forgets it, then
+        what is kept per scope - session state, the jobs that have not run,
+        probe sets, dream runs and cursors. Nothing is left that names the
+        scope. A record that also belongs to a scope outside goes too (``forget``
+        asks no more of one record) and is counted in ``shared``. One thing
+        ``forget`` of a node does is not done: the sessions of OTHER scopes are
+        not swept for the names of the nodes forgotten - their words are theirs.
+
+        ``ScopeBusy`` while a job of the scope is running, or a dream of a
+        scope above it (it reads this subtree). With ``dry_run`` the
+        same work is done and rolled back: the counts are those a real call
+        would answer with, and nothing changed. Returns ``SCOPE_COUNTS``."""
+        view = Visibility.of_subtree(scope)
+        with self._lock:
+            try:
+                with self._transaction():
+                    counts = self._forget_scope(scope, view)
+                    if dry_run:
+                        raise _DryRun
+            except _DryRun:
+                return counts
+            self._scrub()
+        return counts
+
+    def _forget_scope(self, root: str, view: Visibility) -> dict[str, int]:
+        counts = dict.fromkeys(SCOPE_COUNTS, 0)
+        busy, jobs = self._jobs_of(root, view)
+        if busy:
+            raise ScopeBusy("a job of this scope is running")
+        pred, params = view.sql("scope")
+        ids = [
+            r["record_id"]
+            for r in self._execute(
+                f"SELECT DISTINCT record_id FROM record_scopes WHERE {pred} ORDER BY record_id",  # noqa: S608
+                params,
+            )
+        ]
+        counts["shared"] = int(
+            self._execute(
+                "SELECT count(DISTINCT record_id) FROM record_scopes"  # noqa: S608
+                f" WHERE NOT {pred} AND record_id IN"
+                f" (SELECT record_id FROM record_scopes WHERE {pred})",
+                (*params, *params),
+            ).fetchone()[0]
+        )
+        counts = _merge(counts, self._forget_sessions(view))
+        removed: list[str] = []
+        by_kind: dict[str, list[str]] = {}
+        for record_id in ids:
+            by_kind.setdefault(kind_of(record_id) or "", []).append(record_id)
+        # a node takes its facts and edges along, a source its own: each
+        # record is checked again when its turn comes
+        # the subtree's own session state is gone already; a session of
+        # another scope that names one of these nodes holds that scope's words
+        for node_id in by_kind.get("node", ()):
+            counts = _merge(counts, self._forget_node(node_id, removed, named_in_sessions=False))
+        for fact_id in by_kind.get("fact", ()):
+            if self._exists("facts", fact_id):
+                counts = _merge(counts, self._forget_facts([fact_id], removed))
+        for edge_id in by_kind.get("edge", ()):
+            if self._exists("edges", edge_id):
+                counts = _merge(counts, self._forget_edges([edge_id], removed))
+        for source_id in by_kind.get("src", ()):
+            if self._exists("sources", source_id):
+                counts = _merge(counts, self._forget_source(source_id, removed))
+        for proposal_id in by_kind.get("prop", ()):
+            self._drop_scopes(proposal_id)
+            counts["proposals"] += int(
+                self._execute("DELETE FROM proposals WHERE id = ?", (proposal_id,)).rowcount
+            )
+        counts["dream_ops_wiped"] = self._wipe_journal(removed)
+        counts["adjudications_deleted"] = self._forget_adjudications(removed)
+        counts["corrections_wiped"] = self._wipe_corrections(removed)
+        for job_id, status in jobs:
+            self._execute("DELETE FROM queue WHERE id = ?", (job_id,))
+            counts["jobs"] += status in _JOBS_WAITING  # a done row held no words
+        for row in self._execute(
+            f"SELECT id FROM probe_sets WHERE {pred} ORDER BY id",  # noqa: S608
+            params,
+        ).fetchall():
+            counts["probe_sets"] += self.delete_probe_set(row["id"])
+        counts["dream_runs"] = self._forget_dream_runs(pred, params)
+        self._execute(f"DELETE FROM dream_cursors WHERE {pred}", params)  # noqa: S608
+        self._execute(f"DELETE FROM lex_scope_stats WHERE {pred} AND docs <= 0", params)  # noqa: S608
+        return counts
+
+    def _jobs_of(self, root: str, view: Visibility) -> tuple[bool, list[tuple[str, str]]]:
+        """Whether a running job would write into the subtree of ``root``, and
+        the (id, status) of the jobs to delete with it: those whose scope set
+        has a scope inside ``view`` - waiting and failed (both keep their
+        words), and done (their row still names the scope).
+
+        Running: a job of the subtree, and a dream of a scope ABOVE it, which
+        reads the whole subtree of its own scope and journals what the model
+        said of it. An embed job that is waiting or running is left out of
+        both: it belongs to the whole store, carries no words, and its write
+        checks the record is still there. A finished one goes like any other
+        finished row."""
+        busy = False
+        jobs: list[tuple[str, str]] = []
+        rows = self._execute("SELECT id, kind, scopes, status FROM queue ORDER BY seq").fetchall()
+        for row in rows:
+            scopes = json.loads(row["scopes"])
+            inside = view.sees(scopes)
+            if row["kind"] == _JOB_EMBED and row["status"] in (*_JOBS_WAITING, _JOB_RUNNING):
+                continue
+            if row["status"] == _JOB_RUNNING:
+                above = row["kind"] == _JOB_DREAM and any(within(root, s) for s in scopes)
+                busy = busy or inside or above
+            elif inside:
+                jobs.append((row["id"], row["status"]))
+        return busy, jobs
+
+    def _forget_sessions(self, view: Visibility) -> dict[str, int]:
+        """The session state of every session whose scope set has a scope
+        inside ``view``: its facts, its trace, its activities, its row."""
+        counts = {"sessions": 0, "session_facts": 0, "session_turns": 0}
+        rows = self._execute("SELECT id, scopes FROM sessions ORDER BY id").fetchall()
+        for row in rows:
+            if not view.sees(json.loads(row["scopes"])):
+                continue
+            for table in ("session_facts", "session_turns"):
+                counts[table] += int(
+                    self._execute(
+                        f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608
+                        (row["id"],),
+                    ).rowcount
+                )
+            self._execute("DELETE FROM session_activities WHERE session_id = ?", (row["id"],))
+            self._execute("DELETE FROM sessions WHERE id = ?", (row["id"],))
+            counts["sessions"] += 1
+        return counts
+
+    def _forget_dream_runs(self, pred: str, params: Sequence[str]) -> int:
+        """The dream runs of the scopes ``pred`` selects, journal and
+        adjudications included. Returns how many runs."""
+        runs = [
+            r["id"]
+            for r in self._execute(
+                f"SELECT id FROM dream_runs WHERE {pred} ORDER BY id",  # noqa: S608
+                params,
+            )
+        ]
+        for run_id in runs:
+            self._execute(
+                "DELETE FROM dream_adjudication_records WHERE adjudication_id IN"
+                " (SELECT id FROM dream_adjudications WHERE run_id = ?)",
+                (run_id,),
+            )
+            self._execute("DELETE FROM dream_adjudications WHERE run_id = ?", (run_id,))
+            self._execute(
+                "DELETE FROM dream_op_records WHERE op_id IN"
+                " (SELECT id FROM dream_ops WHERE run_id = ?)",
+                (run_id,),
+            )
+            self._execute("DELETE FROM dream_ops WHERE run_id = ?", (run_id,))
+            self._execute("DELETE FROM dream_runs WHERE id = ?", (run_id,))
+        return len(runs)
+
     def _wipe_journal(self, record_ids: Sequence[str]) -> int:
         """P5: the dream journal entries that mention a forgotten record
         lose their content (payload, the model's reason, before/after states) and
@@ -2883,7 +3170,11 @@ class Store:
             self._execute("DELETE FROM dream_adjudications WHERE id = ?", (adjudication_id,))
         return len(deleted)
 
-    def _forget_node(self, node_id: str, removed: list[str]) -> dict[str, int]:
+    def _forget_node(
+        self, node_id: str, removed: list[str], *, named_in_sessions: bool = True
+    ) -> dict[str, int]:
+        """``named_in_sessions``: also delete the session facts and trace turns
+        that name the node, in every session (what forgetting one node does)."""
         if not self._exists("nodes", node_id):
             raise NotFound(node_id)
         fact_ids = [
@@ -2902,7 +3193,12 @@ class Store:
         counts["proposals"] += self._forget_proposals("value", node_id, kind=MERGE)
         counts["vectors"] = counts.get("vectors", 0) + self._drop_vector(node_id)
         counts["probes_deleted"] = counts.get("probes_deleted", 0) + self._forget_expected(node_id)
-        session_facts, session_turns = self._forget_session_facts(node_id)
+        scrubbed = self._forget_cues_naming(node_id)
+        if scrubbed:
+            counts["cues_scrubbed"] = scrubbed
+        session_facts, session_turns = (
+            self._forget_session_facts(node_id) if named_in_sessions else (0, 0)
+        )
         if session_facts:
             counts["session_facts"] = session_facts
         if session_turns:
@@ -2947,6 +3243,49 @@ class Store:
         for turn_id in named:
             self._execute("DELETE FROM session_turns WHERE id = ?", (turn_id,))
         return int(cursor.rowcount), len(named)
+
+    def _forget_cues_naming(self, node_id: str) -> int:
+        """P5: a cue of another fact that names a forgotten node (its name or
+        an alias, whole words: "Karima" does not name Karim) goes with it; the
+        fact is reindexed and its vector dropped, to be embedded again without
+        it. Returns the number of facts scrubbed."""
+        names = [
+            r[0]
+            for r in self._execute(
+                "SELECT name FROM nodes WHERE id = ?"
+                " UNION SELECT alias FROM node_aliases WHERE node_id = ?",
+                (node_id, node_id),
+            ).fetchall()
+        ]
+        wanted = [f" {n} " for n in {normalize(name) for name in names} if n]
+        if not wanted:
+            return 0
+        scrubbed = 0
+        rows = self._execute(
+            "SELECT id, statement, attribute, value, cues FROM facts"
+            " WHERE cues IS NOT NULL AND node_id IS NOT ?",
+            (node_id,),
+        ).fetchall()
+        for row in rows:
+            cues = row["cues"].split("\n")
+            kept = [c for c in cues if not any(w in f" {normalize(c)} " for w in wanted)]
+            if kept == cues:
+                continue
+            stored = "\n".join(kept) or None
+            self._execute("UPDATE facts SET cues = ? WHERE id = ?", (stored, row["id"]))
+            self._unindex(row["id"])
+            self._index_fact(
+                row["id"],
+                row["statement"],
+                row["attribute"],
+                row["value"],
+                stored,
+                self.scopes_of(row["id"]),
+            )
+            self._refresh_hidden(row["id"], "fact")
+            self._drop_vector(row["id"])
+            scrubbed += 1
+        return scrubbed
 
     def _forget_facts(self, fact_ids: Sequence[str], removed: list[str]) -> dict[str, int]:
         counts = {"facts": 0, "sources": 0, "vectors": 0, "probes_deleted": 0}
@@ -3043,6 +3382,36 @@ class Store:
                     self._reindex_node(row["id"])
                 self._execute("DELETE FROM service_state WHERE key = ?", (REINDEX_NODES,))
 
+    def _reindex_stale_facts(self) -> None:
+        """Rebuild every fact's lexical document once when the store was
+        indexed under another ``FACT_INDEX_VERSION`` (a fact written before
+        holds no marked singulars), then record the version - all in one
+        transaction. A new store records it at once."""
+        with self._transaction():
+            row = self._execute(
+                "SELECT value FROM service_state WHERE key = ?", (FACT_INDEX,)
+            ).fetchone()
+            if row is not None and row["value"] == FACT_INDEX_VERSION:
+                return
+            for fact in self._execute(
+                "SELECT id, statement, attribute, value, cues FROM facts ORDER BY id"
+            ).fetchall():
+                self._unindex(fact["id"])
+                self._index_fact(
+                    fact["id"],
+                    fact["statement"],
+                    fact["attribute"],
+                    fact["value"],
+                    fact["cues"],
+                    self.scopes_of(fact["id"]),
+                )
+                self._refresh_hidden(fact["id"], "fact")
+            self._execute(
+                "INSERT INTO service_state (key, value) VALUES (?, ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (FACT_INDEX, FACT_INDEX_VERSION),
+            )
+
     def _reindex_node(self, node_id: str) -> None:
         # names and aliases only - a summary is model-written text,
         # shown in handles, never ranked by recall
@@ -3056,8 +3425,12 @@ class Store:
         self._index(node_id, "node", text, self.scopes_of(node_id))
         self._refresh_hidden(node_id, "node")
 
-    def _index(self, doc_id: str, kind: str, text: str, scopes: Sequence[str]) -> None:
-        ntok = len(tokenize(text))
+    def _index(
+        self, doc_id: str, kind: str, text: str, scopes: Sequence[str], *, ntok: int | None = None
+    ) -> None:
+        """``ntok``: the length BM25 reads, the text's own by default."""
+        if ntok is None:
+            ntok = len(tokenize(text))
         cursor = self._execute(
             "INSERT INTO lex_docs (doc_id, kind, ntok) VALUES (?, ?, ?)", (doc_id, kind, ntok)
         )

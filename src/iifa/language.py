@@ -159,6 +159,19 @@ _STOPWORDS: dict[str, frozenset[str]] = {
     ),
 }
 
+# The articles and prepositions the detector's lists leave out, so that they
+# do not make one language look like another: a question's language is read
+# with them (``leaning``) and its terms are dropped with them. Never used by
+# ``detect``.
+QUERY_FUNCTION_WORDS: dict[str, frozenset[str]] = {
+    "en": _words("a i"),
+    "fr": _words("un a y ai"),
+    "es": _words("la de un le les mi tu"),
+    "it": _words("la un i"),
+    "pt": _words("de a"),
+    "nl": _words("de"),
+}
+
 _shared = {
     word
     for words in _STOPWORDS.values()
@@ -245,6 +258,34 @@ def detect(text: str) -> str:
     if script == "arabic":
         return "fa" if any(ch in _PERSIAN_LETTERS for ch in text) else "ar"
     return _SCRIPT_LANGUAGE.get(script, UNDETERMINED)
+
+
+def leaning(text: str, *, accents: bool = True) -> str:
+    """The language a short Latin query is in, for its search terms. Each
+    language scores one point per word of the query in its function-word list
+    (a word two languages share counts for both) and one more when the query
+    holds one of its accents in a word written without a capital (a name's
+    accent says nothing of the question: "Did Zoé's son call?"); the best
+    score wins when it is at least 2 and ahead of every other. So two function
+    words name a language, one with an accent does ("procédure en cours" is
+    French), a lone one never does ("Alice's van", "Karim's son": ``und``). A
+    query in another script gets ``detect``. ``accents=False`` counts function
+    words alone (an accent is shared: "médico" is Spanish too)."""
+    text = unicodedata.normalize("NFC", text)  # a decomposed accent is the same accent
+    if main_script(text) != "latin":
+        return detect(text)
+    words = _latin_words(text)
+    # the text without its capitalised words: their accents are a name's
+    lowered = _WORD.sub(lambda m: "" if m.group()[0].isupper() else m.group(), text).lower()
+    scores = []
+    for lang, own in _STOPWORDS.items():
+        listed = own | QUERY_FUNCTION_WORDS.get(lang, frozenset())
+        hints = _ACCENT_HINTS.get(lang, frozenset()) if accents else frozenset()
+        hits = sum(1 for w in words if w in listed)
+        scores.append((hits + (1 if any(ch in hints for ch in lowered) else 0), lang))
+    scores.sort(reverse=True)
+    (best, lang), (second, _) = scores[0], scores[1]
+    return lang if best >= 2 and best > second else UNDETERMINED
 
 
 _SENTENCE_END = re.compile("[.!?\u3002\uff01\uff1f\n]+")  # Latin and CJK sentence ends
@@ -363,6 +404,22 @@ def writing_mismatch(text: str, expected: str) -> bool:
     return script is not None and wanted is not None and script != wanted
 
 
+def foreign_phrase(text: str, expected: str) -> bool:
+    """P12 for a short phrase (a cue): written in another script than
+    ``expected``'s, or, within the Latin script, leaning to another language
+    on two function words (``leaning`` without accents, which languages
+    share: "to the plumber" is English, "cita de médico" is nothing). Within
+    another script a short phrase is never judged
+    by language: a short Ukrainian or Persian word reads as Russian or Arabic.
+    An undetermined ``expected`` judges nothing."""
+    wanted, script = _LANGUAGE_SCRIPT.get(expected), main_script(text)
+    if script is None or wanted is None:
+        return False
+    if script != wanted:
+        return True
+    return script == "latin" and mismatch(leaning(text, accents=False), expected)
+
+
 def language_name(code: str) -> str:
     """``fr`` -> ``French``; an unknown code names itself."""
     return LANGUAGE_NAMES.get(code, code)
@@ -383,10 +440,13 @@ def is_code(value: str) -> bool:
     return bool(re.fullmatch(r"[a-z]{2,3}", value))
 
 
-def function_words() -> frozenset[str]:
-    """The function words of every language the detector knows ("the", "une",
-    "der"), as written: a word in this set names no subject or activity."""
-    return frozenset().union(*_STOPWORDS.values())
+def function_words(language: str | None = None) -> frozenset[str]:
+    """The function words of ``language`` ("the", "une", "der"), as written,
+    or of every language the detector knows when it is None; empty for a
+    language without a list. A word in this set names no subject or activity."""
+    if language is None:
+        return frozenset().union(*_STOPWORDS.values())
+    return _STOPWORDS.get(language, frozenset())
 
 
 def fold(text: str) -> str:
@@ -396,15 +456,18 @@ def fold(text: str) -> str:
 
 __all__ = [
     "LANGUAGE_NAMES",
+    "QUERY_FUNCTION_WORDS",
     "UNDETERMINED",
     "describe",
     "detect",
     "fold",
+    "foreign_phrase",
     "function_words",
     "is_code",
     "language_name",
     "language_of_span",
     "languages_present",
+    "leaning",
     "main_script",
     "mismatch",
     "script_counts",

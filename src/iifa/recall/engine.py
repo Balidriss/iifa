@@ -6,7 +6,7 @@ import base64
 import dataclasses
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -22,15 +22,17 @@ from iifa.recall.dense import OFF, Dense, DenseHit, SuppliedVector
 from iifa.recall.handles import NODE_EXPANSION_FACTS
 from iifa.recall.lexical import LexicalHit, bm25
 from iifa.recall.packer import pack
-from iifa.recall.tokenizer import tokenize
+from iifa.recall.tokenizer import query_plurals, query_terms
 from iifa.scopes import Visibility
 from iifa.store.models import Fact, Node
-from iifa.store.repo import Store
+from iifa.store.repo import Posting, Store
 from iifa.tokens import Tokenizer
 from iifa.vectors import rrf
 
 TIER = 0  # with no model at all; the app sets ``RecallEngine.tier`` to 2 with a chat endpoint
 REINFORCEMENT_MEMORY = 4096
+# what a term found under another of its forms (plural, singular) weighs
+OTHER_FORM = 0.8
 # a request for an activity - activities matched, and what each block holds
 MAX_ACTIVITIES = 3
 _LIFECYCLE = WORD_KINDS  # P5: the sources a turn's words were extracted from
@@ -193,8 +195,15 @@ class RecallEngine:
         each node handle whose line is a summary, what that line costs above the
         line of a node without one - never negative, at most the bound. For the
         probes only: the answer an agent receives is unchanged."""
-        terms = tokenize(query)
-        hits = self._lexical(terms, view)
+
+        def names(words: Iterable[str]) -> set[str]:
+            return self.store.names_among(words, view)
+
+        def name_words(words: Iterable[str]) -> set[str]:
+            return self.store.name_words_among(words, view)
+
+        terms = query_terms(query, names)
+        hits = self._lexical(terms, query_plurals(query, terms, name_words), view)
         served = min(self.tier, 2)
         dense = OFF
         degraded: str | None = None
@@ -242,11 +251,29 @@ class RecallEngine:
             return set()
         return {f.record_id for f in found if f.kind == "node" and f.score >= limit}
 
-    def _lexical(self, terms: list[str], view: Visibility) -> list[_Hit]:
+    def _lexical(
+        self, terms: list[str], alternatives: dict[str, str], view: Visibility
+    ) -> list[_Hit]:
+        """BM25 over the terms and their plural or singular forms
+        (``query_plurals``), each form counted as its query term: one document
+        frequency for all its forms (a rare singular does not outweigh the
+        word asked), once per document, its own form when the document holds
+        it, another form at ``OTHER_FORM`` of the weight. A hit names the
+        query's own words."""
         if not terms:
             return []
         stats = self.store.corpus_stats(view)
-        hits = bm25(self.store.postings(terms, view), stats)[: self.max_candidates]
+        found = self.store.postings([*terms, *alternatives], view)
+        postings: dict[tuple[str, str], Posting] = {}
+        weights: dict[tuple[str, str], float] = {}
+        # the query's own forms first, so a document holding one counts it
+        for p in sorted(found, key=lambda p: p.term in alternatives):
+            term = alternatives.get(p.term, p.term)
+            if (term, p.doc_id) not in postings:
+                postings[term, p.doc_id] = dataclasses.replace(p, term=term)
+                if p.term in alternatives:
+                    weights[term, p.doc_id] = OTHER_FORM
+        hits = bm25(postings.values(), stats, weights)[: self.max_candidates]
         return [_Hit(h.doc_id, h.kind, h.score, _why_terms(h), frozenset(h.terms)) for h in hits]
 
     def _remember_via(self, item_id: str, edge_id: str) -> None:

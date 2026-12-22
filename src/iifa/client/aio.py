@@ -365,6 +365,12 @@ class AsyncIifaClient:
         result: dict[str, Any] = await self._send(b.forget_call(record_id))
         return result
 
+    async def forget_scope(self, scope: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """Irreversible hard delete of everything ``scope`` and the scopes below
+        it hold (P5); with ``dry_run``, the counts only. Needs ``forget``."""
+        result: dict[str, Any] = await self._send(b.forget_scope_call(scope, dry_run))
+        return result
+
     async def patch_fact(
         self,
         fact_id: str,

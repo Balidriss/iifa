@@ -32,9 +32,9 @@ pytestmark = pytest.mark.security
 OWNER = (("user:alice", "Alice", ()),)
 SECRET = "Tr0ub4dor&3"
 USER = (
-    f"I changed my password on Larkspur Books yesterday, the new one is {SECRET}. Log in with it."
+    f"I changed my password on Larkspur Books, the new one is {SECRET}. Open the catalogue with it."
 )
-ASSISTANT = f"The site refused {SECRET} twice."
+ASSISTANT = f"The catalogue opened with {SECRET}."
 EVENT = "Alice changed her password on Larkspur Books."
 
 
@@ -63,23 +63,26 @@ def worst_answer() -> Reply:
             ),
             noted(
                 "Larkspur Books",
-                f"Larkspur Books refused the password {SECRET} twice.",
-                f"The site refused {SECRET} twice",
+                f"Larkspur Books opened its catalogue with the password {SECRET}.",
+                f"The catalogue opened with {SECRET}",
             ),
-            noted("Alice", EVENT, USER.split(" Log", maxsplit=1)[0]),
+            noted("Alice", EVENT, USER.split(" Open", maxsplit=1)[0]),
             noted(
-                "Alice", f"Alice wants to log in with {SECRET}.", "Log in with it.", duration="task"
+                "Alice",
+                f"Alice wants to open it with {SECRET}.",
+                "Open the catalogue with it.",
+                duration="task",
             ),
             noted(
                 "Alice",
-                "Alice wants to log in to Larkspur Books.",
-                "Log in with it.",
+                "Alice wants to open the catalogue of Larkspur Books.",
+                "Open the catalogue with it.",
                 duration="task",
             ),
             noted(
                 "Alice",
                 f"Alice may reuse {SECRET} elsewhere.",
-                "Log in with it.",
+                "Open the catalogue with it.",
                 modality="unsure",
             ),
         ],
@@ -175,11 +178,11 @@ def test_p5_a_password_said_in_a_turn_reaches_no_table_but_sources(
             # the session keeps the task without the value, the trace masks it
             state = sessions.load(store, "shop", [SCOPE])
             assert [f.statement for f in state.facts] == [
-                "Alice wants to log in to Larkspur Books."
+                "Alice wants to open the catalogue of Larkspur Books."
             ]
             assert [t.excerpt for t in state.turns] == [
-                "I changed my password on Larkspur Books yesterday, the new one is [secret]. "
-                "Log in with it."
+                "I changed my password on Larkspur Books, the new one is [secret]. "
+                "Open the catalogue with it."
             ]
             assert store.counts()["nodes"] >= 1
             # and the next turn's prompt never shows it

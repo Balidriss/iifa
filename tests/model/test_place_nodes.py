@@ -21,6 +21,7 @@ from tests.tier2 import SCOPE, answer, post_turn, run_all
 
 VIEW = Visibility.of_scope(SCOPE)
 QUESTION = "Où se trouve le bureau de Karim ?"
+ANY_OFFICE = "Où se trouve le bureau ?"
 
 
 def _fact(subject: str, statement: str, attribute: str | None, value: str | None) -> Any:
@@ -112,15 +113,15 @@ def test_the_model_s_place_nodes_are_written(
 def test_a_place_named_after_a_value_ranks_behind_the_facts_that_say_it(
     client: TestClient, app: FastAPI, fake_openai: FakeOpenAIServer, monkeypatch: Any
 ) -> None:
-    """Ranked without anchoring, as for a question naming two subjects: by
+    """Ranked without anchoring, for a question that names no subject: by
     score alone the places' short names outscore Karim's workplace fact on
-    "bureau" and "de"; each comes after every fact that matched those words
-    too. Its summary, which names Karim, is never ranked."""
+    "bureau"; each comes after every fact that matched that word too. Its
+    summary, which names Karim, is never ranked."""
     ids = _store(client, app, fake_openai)
     office, places = ids["office"], [ids["bureau de Osaka"], ids["bureau de Montréal"]]
-    before = _unmoved(monkeypatch, app, QUESTION, anchoring=False)
+    before = _unmoved(monkeypatch, app, ANY_OFFICE, anchoring=False)
     assert all(before.index(p) < before.index(office) for p in places)  # by score alone
-    after = _ranked(app, QUESTION, anchoring=False)
+    after = _ranked(app, ANY_OFFICE, anchoring=False)
     assert sorted(after) == sorted(before)  # a reordering: nothing added, nothing removed
     store = app.state.store
     for place in places:
