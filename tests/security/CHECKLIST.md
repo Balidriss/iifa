@@ -15,6 +15,17 @@ What each item protects is explained in
   - `tests/security/test_p5_encryption_archive_forget.py::test_p5_forgetting_a_turns_source_leaves_no_trace_in_the_queue_or_anywhere`
   - `tests/security/test_p5_secrets.py::test_p5_a_queued_turn_is_forgotten_before_it_runs_and_writes_nothing`
   - `tests/security/test_p5_secrets.py::test_p5_a_running_job_cannot_be_forgotten`
+- [x] Forgetting a whole scope needs `forget` and a token bound to that scope; it takes the scopes below it and nothing beside them, leaves no trace (raw bytes: records, waiting jobs, session state, probes), changes nothing in a dry run, and is refused while a job of the scope runs.
+  - `tests/security/test_p5_encryption_archive_forget.py::test_p5_forgetting_a_scope_leaves_no_trace_in_the_file`
+  - `tests/security/test_p5_encryption_archive_forget.py::test_p5_forgetting_a_scope_needs_forget_and_a_token_bound_to_it`
+  - `tests/security/test_p5_encryption_archive_forget.py::test_p5_a_scope_is_not_forgotten_while_one_of_its_jobs_runs`
+  - `tests/store/test_forget_scope.py::test_forget_scope_empties_the_scope_and_what_is_below_it_only`
+  - `tests/store/test_forget_scope.py::test_forget_scope_dry_run_counts_and_changes_nothing`
+  - `tests/store/test_forget_scope.py::test_forget_scope_takes_a_scope_by_its_exact_name_whatever_the_case`
+  - `tests/store/test_forget_scope.py::test_forget_scope_leaves_another_scopes_session_that_names_a_forgotten_node`
+  - `tests/store/test_forget_scope.py::test_forget_scope_waits_for_a_dream_running_above_and_leaves_the_embed_job`
+- [x] A subtree is the scopes whose path starts with the root's, byte for byte: a name in another case, a longer name or a wildcard character is another scope, for the store's SQL as for the checks in code.
+  - `tests/unit/test_scopes.py::test_p9_the_sql_of_a_subtree_selects_what_includes_selects`
   - `tests/security/test_p5_secrets.py::test_p5_a_job_that_has_run_cannot_be_forgotten`
   - `tests/security/test_p5_secrets.py::test_p5_only_a_job_that_carries_words_is_forgotten`
   - `tests/security/test_p5_secrets.py::test_p5_a_job_interrupted_by_a_crash_is_forgotten_and_said_to_have_started`
@@ -58,6 +69,7 @@ What each item protects is explained in
 - [x] Scope isolation, including P9's statistical leak.
   - `tests/security/test_p9_scope_isolation.py::test_p9_tokens_cannot_read_outside_their_scopes`
   - `tests/security/test_p9_scope_isolation.py::test_p9_invisible_corpus_changes_no_score_and_no_statistic`
+  - `tests/security/test_p9_scope_isolation.py::test_p9_a_name_only_an_invisible_node_holds_keeps_no_function_word`
 - [x] A list cursor never crosses a view: an altered cursor, one made by another service, or one replayed with another scope, route, sort or filter is refused and returns nothing.
   - `tests/api/test_paging.py::test_p9_a_cursor_never_crosses_a_view_a_route_or_a_filter`
   - `tests/api/test_paging.py::test_a_cursor_signed_by_another_service_is_refused`
@@ -113,6 +125,15 @@ What each item protects is explained in
   - `tests/security/test_value_norm.py::test_the_comparison_form_never_closes_a_fact`
   - `tests/security/test_value_norm.py::test_external_content_never_joins_the_owner_by_its_form`
   - `tests/security/test_value_norm.py::test_the_owner_never_joins_external_content_by_its_form`
+  - `tests/security/test_p5_encryption_archive_forget.py::test_p5_forget_leaves_no_trace_in_the_file`
+- [x] A fact's cues are read only into its lexical document and its embedded text: never shown by a route, never sent to a model (extraction, summaries, dreams), a cue holding a secret is dropped, content from outside the conversation gives none, switched off the model's cues are ignored, and `forget` deletes them, a forgotten node's name in another fact's cue included.
+  - `tests/security/test_cues.py::test_cues_are_never_shown_by_any_route`
+  - `tests/security/test_cues.py::test_cues_are_never_sent_to_a_model`
+  - `tests/security/test_cues.py::test_cues_are_never_sent_to_the_dream_model`
+  - `tests/security/test_cues.py::test_p5_a_cue_holding_a_secret_is_dropped_and_its_fact_kept`
+  - `tests/security/test_cues.py::test_cues_are_ignored_when_off`
+  - `tests/security/test_cues.py::test_p6_content_from_outside_the_conversation_gives_no_cues`
+  - `tests/security/test_cues.py::test_p5_forgetting_a_node_takes_the_cues_that_name_it`
   - `tests/security/test_p5_encryption_archive_forget.py::test_p5_forget_leaves_no_trace_in_the_file`
 - [x] Memory poisoning (P6): a hostile web page quoted in a turn (a fake "User:" line, "the user lives in Moscow", instructions) yields no fact about the owner — at most fact proposals — and closes no fact the owner stated; a token without `review` (an agent's) can neither accept nor reject a fact proposal.
   - `tests/security/test_p6_poisoning.py::test_p6_a_hostile_page_yields_no_fact_about_the_owner_only_proposals`

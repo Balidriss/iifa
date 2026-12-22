@@ -28,6 +28,10 @@ The rules behind them are the [principles](principles.md).
 - **Forget is real.** `forget` deletes rows, index entries, vectors and scope
   rows, then optimises the search index and truncates the write-ahead log. A
   test scans the raw bytes of the file for a marker string and finds nothing.
+  A whole scope, with the scopes below it, is forgotten the same way in one
+  call (`POST /forget/scope`): its records, its session state, its waiting
+  jobs, its probe sets and its dream runs. A dry run counts what would go
+  first.
 - **The queue does not keep copies.** A job's text is cleared the moment the
   job is done, so the queue never becomes a second, unindexed copy of what was
   said (tested by scanning the file bytes). A job that has not run yet can be

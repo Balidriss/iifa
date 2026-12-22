@@ -312,9 +312,12 @@ def test_a_name_without_its_accent_names_the_subject(store: Store) -> None:
 
 def test_an_elided_name_names_the_subject(store: Store) -> None:
     subject, fact = _people(
-        store, "Émilie", "Émilie travaille à Lyon.", "Le bureau de Ivan est à Kazan, au bureau."
+        store,
+        "Émilie",
+        "Émilie travaille à Lyon.",
+        "Le bureau principal de Ivan est à Kazan, au bureau principal.",
     )
-    _discriminates(store, "Où est le bureau d'Émilie ?", subject, fact)
+    _discriminates(store, "Où est le bureau principal d'Émilie ?", subject, fact)
 
 
 def test_an_inflected_name_names_the_subject(store: Store) -> None:

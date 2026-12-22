@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -71,12 +73,35 @@ def test_rank_prefers_the_requesters_own_scope() -> None:
     assert Visibility.of_subtree("user:alice").rank(["user:alice/x:1"]) == 1
 
 
-def test_sql_predicate_escapes_like_wildcards() -> None:
+def test_sql_predicate_of_a_subtree_is_a_range_not_a_pattern() -> None:
     sql, params = Visibility.of_subtree("user:al_ice%").sql("rs.scope")
-    assert sql == "(rs.scope IN (?) OR rs.scope LIKE ? ESCAPE '\\')"
-    assert params == ["user:al_ice%", "user:al\\_ice\\%/%"]
+    assert sql == "(rs.scope IN (?) OR (rs.scope >= ? AND rs.scope < ?))"
+    assert params == ["user:al_ice%", "user:al_ice%/", "user:al_ice%0"]
     assert Visibility().sql("x") == ("0", [])
     assert Visibility().is_empty
+
+
+@given(root=scope_path, other=scope_path, upper=st.booleans())
+@settings(max_examples=200, deadline=None)
+def test_p9_the_sql_of_a_subtree_selects_what_includes_selects(
+    root: str, other: str, upper: bool
+) -> None:
+    """The store filters with the SQL, the worker and the routes with
+    ``includes``: one scope, one answer - a name in another case, a longer
+    name and a wildcard character are other scopes for both."""
+    candidates = [other, root, root.upper(), root + "/x:1", root.upper() + "/x:1", root + "2/x:1"]
+    if upper:
+        candidates.append(other.upper())
+    view = Visibility.of_subtree(root)
+    sql, params = view.sql("scope")
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE TABLE s (scope TEXT)")
+        db.executemany("INSERT INTO s VALUES (?)", [(c,) for c in candidates])
+        chosen = {r[0] for r in db.execute(f"SELECT scope FROM s WHERE {sql}", params)}
+    finally:
+        db.close()
+    assert chosen == {c for c in candidates if view.includes(c)}
 
 
 @given(

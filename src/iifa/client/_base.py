@@ -300,6 +300,10 @@ def forget_call(record_id: str) -> Call:
     return Call("POST", f"{API}/forget", json={"id": record_id})
 
 
+def forget_scope_call(scope: str, dry_run: bool) -> Call:
+    return Call("POST", f"{API}/forget/scope", json={"scope": scope, "dry_run": dry_run})
+
+
 def patch_fact_call(
     fact_id: str,
     *,

@@ -80,6 +80,7 @@ From Docker, a model server on the host is
 | `IIFA_REPLACEMENT_QUESTION` | `off` to stop asking the model whether a new role, team or preference replaces the old one (default on) |
 | `IIFA_RESTATEMENT_QUESTION` | `off` to stop asking the model whether a changed value that shares words with the one held tells it again (default on) |
 | `IIFA_VALUE_NORM` | `on` to ask the model for each value's comparison form, so that a value restated in another language is linked without a second call (default off) |
+| `IIFA_CUES` | `on` to ask the model, in the same call, for each fact's cues: a few words for the situations it serves in, searched and embedded with the fact and never shown, so that a question sharing no word with it can still find it (default off) |
 | `IIFA_DREAM_URL` + `IIFA_DREAM_MODEL` | the dream's own chat endpoint and model; see [Dream](#dream) |
 | `IIFA_DREAM_API_KEY` / `IIFA_DREAM_EXTRA` | its bearer key, and extra request parameters as a JSON object |
 
@@ -130,6 +131,8 @@ restatement_question = true        # ask whether a change that shares words with
                                    # value held tells it again ("120 o" / "120 octets")
 value_norm = false                 # ask each value's comparison form (never shown);
                                    # links "Londres" and "London" without a call
+cues = false                       # ask each fact's cues (never shown), searched and
+                                   # embedded with it: "plumber" finds "turn off the water"
 intent = true                      # read how each turn is meant before what it says:
                                    # tests, examples, questions, plans and work in
                                    # progress are not stored as lasting facts

@@ -6,9 +6,12 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from iifa.api.app import create_app
+from iifa.ingest import sessions
+from iifa.ingest.queue import Queue
 from iifa.scopes import Visibility
 from iifa.store.connection import WrongKeyError, open_database
 from iifa.store.repo import Store
@@ -70,6 +73,7 @@ def test_p5_forget_leaves_no_trace_in_the_file(tmp_path: Path) -> None:
             attribute=f"attr {CANARY}",
             value=f"value {CANARY}",
             value_norm=f"norm {CANARY}",  # the comparison form goes with it
+            cues=[f"cue {CANARY}"],  # and its cues, indexed too
         )
         keep = store.add_fact(
             scopes=["user:alice"], statement="unrelated fact stays", origin="explicit"
@@ -229,6 +233,109 @@ def test_p5_forget_deletes_every_probe_that_expected_the_record(tmp_path: Path) 
         assert store.forget(fact.id)["probes_deleted"] == 1
         assert [p.query for p in store.get_probe_set(created.id).probes] == ["unrelated question"]
     assert CANARY.encode() not in _raw_bytes(path)
+
+
+def test_p5_forgetting_a_scope_leaves_no_trace_in_the_file(tmp_path: Path) -> None:
+    """Everything a scope holds, the scopes below it included: its records, the
+    words of a turn still waiting, its session state, a probe's question. A
+    record of another scope stays. An unencrypted store, so the scan can see
+    plaintext."""
+    path = tmp_path / "plain.db"
+    scope, below = "user:alice/mode:code", "user:alice/mode:code/task:one"
+    with Store(path, "", plaintext_for_tests=True) as store:
+        node = store.create_node(scopes=[scope], name=f"Node {CANARY}", aliases=[f"alias {CANARY}"])
+        source = store.add_source(scopes=[below], kind="turn", text=f"source text {CANARY}")
+        fact = store.add_fact(
+            scopes=[below],
+            statement=f"fact {CANARY}",
+            origin="extracted",
+            source_id=source.id,
+            value=f"value {CANARY}",
+        )
+        store.add_proposal(scopes=[scope], kind="alias", node_id=node.id, value=f"prop {CANARY}")
+        Queue(store).enqueue("turn", {"user": f"waiting {CANARY}"}, scopes=[below])
+        sessions.save(
+            store,
+            sessions.SessionState(key="s", scopes=(scope,)),
+            frame=f"frame {CANARY}",
+            frame_episode=False,
+            ended=False,
+            facts=[],
+            trace=(source.id, f"trace {CANARY}"),
+        )
+        store.create_probe_set(
+            scope=below, name="set", budget_tokens=100, probes=[(f"where is {CANARY}", [fact.id])]
+        )
+        keep = store.add_fact(scopes=["user:alice"], statement="the owner's own", origin="explicit")
+        store._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        assert CANARY.encode() in _raw_bytes(path)  # the test can see plaintext before forget
+
+        removed = store.forget_scope(scope)
+
+        assert (removed["nodes"], removed["facts"], removed["sources"]) == (1, 1, 1)
+        assert (removed["proposals"], removed["jobs"], removed["sessions"]) == (1, 1, 1)
+        assert store.get_fact(keep.id).statement == "the owner's own"
+        assert store.counts()["queue"] == 0
+    assert CANARY.encode() not in _raw_bytes(path)
+    assert CANARY.encode("utf-16-le") not in _raw_bytes(path)
+
+
+def test_p5_forgetting_a_scope_needs_forget_and_a_token_bound_to_it(client: TestClient) -> None:
+    remember(client, "Alice's secret", scope="user:alice/mode:code", node={"name": "Karim"})
+    remember(client, "Bob's own", scope="user:bob")
+    body = {"scope": "user:alice/mode:code"}
+    for token in ("read", "write", "admin", "dream", "review", "alice", "alice-admin"):
+        response = client.post("/v1/forget/scope", json=body, headers=auth(token))
+        assert response.status_code == 403, token
+    # `forget` held, on another subtree: refused before anything is read
+    for scope in ("user:alice/mode:code", "user:alice", "user:alice/mode:nothing"):
+        response = client.post("/v1/forget/scope", json={"scope": scope}, headers=auth("bob"))
+        assert response.status_code == 403, scope
+    for bad in ("*", "alice", ""):
+        assert client.post("/v1/forget/scope", json={"scope": bad}).status_code == 422, bad
+    assert client.get("/v1/stats").json()["counts"]["facts"] == 2
+
+    preview = client.post(
+        "/v1/forget/scope", json={**body, "dry_run": True}, headers=auth("forget")
+    ).json()
+    assert preview["dry_run"] is True and preview["removed"]["facts"] == 1
+    assert client.get("/v1/stats").json()["counts"]["facts"] == 2
+
+    done = client.post("/v1/forget/scope", json=body, headers=auth("forget")).json()
+    assert done == {**preview, "dry_run": False}
+    counts = client.get("/v1/stats").json()["counts"]
+    assert (counts["facts"], counts["nodes"], counts["sources"]) == (1, 0, 1)
+    assert (
+        client.post("/v1/recall", json={"subtree": "user:alice", "query": "secret"}).json()["items"]
+        == []
+    )
+    # the other owner's token empties its own subtree, and only that
+    assert (
+        client.post("/v1/forget/scope", json={"scope": "user:bob"}, headers=auth("bob")).json()[
+            "removed"
+        ]["facts"]
+        == 1
+    )
+
+
+def test_p5_a_scope_is_not_forgotten_while_one_of_its_jobs_runs(
+    app: FastAPI, client: TestClient
+) -> None:
+    """What a running job read would be written back after the scope was
+    emptied: the call is refused, dry run included, and nothing is removed."""
+    remember(client, "Alice's secret", scope="user:alice/mode:code")
+    queue = Queue(app.state.store)
+    queue.enqueue("turn", {"user": "being read"}, scopes=["user:alice/mode:code"])
+    running = queue.claim()
+    assert running is not None
+    for dry_run in (True, False):
+        response = client.post("/v1/forget/scope", json={"scope": "user:alice", "dry_run": dry_run})
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["reason"] == "scope_busy"
+    assert client.get("/v1/stats").json()["counts"]["facts"] == 1
+    queue.complete(running.id)
+    assert client.post("/v1/forget/scope", json={"scope": "user:alice"}).status_code == 200
+    assert client.get("/v1/stats").json()["counts"]["facts"] == 0
 
 
 def test_p5_forgetting_a_turns_source_leaves_no_trace_in_the_queue_or_anywhere(

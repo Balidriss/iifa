@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from iifa.recall.tokenizer import tokenize
+from iifa.recall.tokenizer import plural_forms, tokenize
 from iifa.scopes import Visibility
 from iifa.store.repo import Store
 from tests.fixtures.corpus import SAMPLES
@@ -25,6 +25,10 @@ def test_every_query_token_is_an_indexed_term(store: Store, language: str) -> No
 
 
 def test_document_length_agrees_with_fts5(store: Store) -> None:
+    """FTS5 holds the document's own tokens and the singulars of its plurals;
+    its length, what BM25 reads, is its own tokens alone."""
     text = SAMPLES["mixed"]
     fact = store.add_fact(scopes=["user:alice"], statement=text, origin="explicit")
-    assert len(store.indexed_terms(fact.id)) == len(set(tokenize(text)))
+    assert store.indexed_terms(fact.id) == set(tokenize(text)) | set(plural_forms(text))
+    (row,) = store.execute("SELECT ntok FROM lex_docs WHERE doc_id = ?", (fact.id,)).fetchall()
+    assert row["ntok"] == len(tokenize(text))

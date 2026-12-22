@@ -186,6 +186,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         " languages (off by default): against the same command without it",
     )
     parser.add_argument(
+        "--cues",
+        action="store_true",
+        help="ask each fact's cues, searched and embedded with it (off by default): against"
+        " the same command without it; the oracle writes none, so only a real model shows it",
+    )
+    parser.add_argument(
         "--force-language",
         default=None,
         metavar="CODE",
@@ -1487,6 +1493,7 @@ def run(args: argparse.Namespace, workdir: Path) -> dict[str, Any]:
         replacement_question=args.replacement_question,
         restatement_question=args.restatement_question,
         value_norm=args.value_norm,
+        cues=args.cues,
         intent=args.read_intent,
         resolve_threshold=args.resolve_threshold,
         merge_threshold=args.merge_threshold,
@@ -1625,6 +1632,7 @@ def run(args: argparse.Namespace, workdir: Path) -> dict[str, Any]:
                 "replacement_question": args.replacement_question,
                 "restatement_question": args.restatement_question,
                 "value_norm": args.value_norm,
+                "cues": args.cues,
                 "read_intent": args.read_intent,
                 "forced_language": args.force_language,
                 "thresholds": {"resolve": args.resolve_threshold, "merge": args.merge_threshold}

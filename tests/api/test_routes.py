@@ -44,7 +44,8 @@ def test_remember_free_standing_fact_recall_and_attach(client: TestClient) -> No
         "/v1/recall", json={"scope": "user:alice", "query": "short answers"}
     ).json()
     assert [i["id"] for i in recall["items"]] == [fact["fact"]["id"]]
-    assert recall["items"][0]["title"] == "Prefers short answers and no emoji"
+    assert recall["items"][0]["title"] == ""  # no subject to name
+    assert recall["items"][0]["line"] == "Prefers short answers and no emoji"
     expanded = client.post(
         "/v1/expand", json={"scope": "user:alice", "ids": [fact["fact"]["id"]]}
     ).json()
@@ -60,7 +61,7 @@ def test_remember_free_standing_fact_recall_and_attach(client: TestClient) -> No
     handle = client.post(
         "/v1/recall", json={"scope": "user:alice", "query": "short answers"}
     ).json()["items"][0]
-    assert handle["title"].startswith("Alice — ") and "pinned" in handle["flags"]
+    assert handle["title"] == "Alice" and "pinned" in handle["flags"]
     detached = client.patch(f"/v1/facts/{fact['fact']['id']}", json={"detach": True}).json()
     assert detached["node_id"] is None
     assert (

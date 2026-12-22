@@ -202,6 +202,7 @@ def test_oracle_run_without_embeddings(tmp_path: Path, fake_openai: FakeOpenAISe
         "replacement_question": True,
         "restatement_question": True,
         "value_norm": False,
+        "cues": False,
         "read_intent": True,
         "forced_language": None,
         "thresholds": None,  # the embedding model's profile, untouched
@@ -1272,4 +1273,4 @@ def test_the_oracle_writes_the_agents_memory_and_nothing_a_page_or_a_role_said(
     (mapped,) = [f for f in agent["written_by_case"]["activity"] if f["key"] == "max_size"]
     assert mapped["activities"] == []  # a limit is not linked
     # four occurrences of one activity, ungrouped: three blocks at most
-    assert agent["family"] == {"groups": {}, "rules_shown": {"iifa_tier2": {"600": "2/4"}}}
+    assert agent["family"] == {"groups": {}, "rules_shown": {"iifa_tier2": {"600": "3/4"}}}

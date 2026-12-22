@@ -118,6 +118,8 @@ class Settings:
     restatement_question: bool = True
     # ask each value's comparison form - off by default
     value_norm: bool = False
+    # ask each fact's cues (searched and embedded, never shown) - off by default
+    cues: bool = False
     # intent before content (frame, modality, duration) and the
     # minutes after which a session nobody ended is closed (0: never)
     extraction_intent: bool = True
@@ -542,6 +544,7 @@ def load_settings(
             env.get("IIFA_RESTATEMENT_QUESTION"), extraction.get("restatement_question", True)
         ),
         value_norm=_flag(env.get("IIFA_VALUE_NORM"), extraction.get("value_norm", False)),
+        cues=_flag(env.get("IIFA_CUES"), extraction.get("cues", False)),
         extraction_intent=_flag(env.get("IIFA_EXTRACTION_INTENT"), extraction.get("intent", True)),
         session_idle_minutes=float(
             env.get("IIFA_SESSION_IDLE_MINUTES") or extraction.get("session_idle_minutes", 120.0)

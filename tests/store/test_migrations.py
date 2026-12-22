@@ -71,6 +71,7 @@ def test_migration_11_drops_summaries_from_the_lexical_index(tmp_path: Path) -> 
         store._conn.execute("ALTER TABLE sources DROP COLUMN external")  # version 19's
         for table in ("fact_activities", "session_activities"):  # version 19's too
             store._conn.execute(f"DROP TABLE {table}")
+        store._conn.execute("ALTER TABLE facts DROP COLUMN cues")  # version 20's
         store._conn.execute("PRAGMA user_version = 10")
         assert [p.doc_id for p in store.postings(["electrician"], view)] == [node.id]
     with Store(path, "k") as store:

@@ -48,7 +48,7 @@ def test_by_default_the_service_reads_shapes_only() -> None:
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
-        ("my password there changed, the new one is `Tr0ub4dor&3`.", "Tr0ub4dor&3"),
+        ("the password of the shared printer is `Tr0ub4dor&3`.", "Tr0ub4dor&3"),
         ("Password: hunter22", "hunter22"),
         ("the wifi password is now Gr33nTea, tell nobody", "Gr33nTea"),
         ('the passphrase is "correct horse battery"', "correct horse battery"),

@@ -159,6 +159,23 @@ class ForgetRequest(Strict):
     id: str
 
 
+class ForgetScopeRequest(Strict):
+    scope: str = Field(
+        min_length=1,
+        max_length=512,
+        description="The scope to empty, with every scope below it.",
+    )
+    dry_run: bool = Field(
+        default=False,
+        description="Count what would be removed and change nothing.",
+    )
+
+    @field_validator("scope")
+    @classmethod
+    def _valid_scope(cls, value: str) -> str:
+        return _check_scope(value)
+
+
 class FactPatch(Strict):
     node_id: str | None = None
     detach: bool = False

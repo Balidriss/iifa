@@ -8,6 +8,7 @@ depend on the machine and the model; each section says which.
 - [Recall and write latency](#recall-and-write-latency)
 - [Turn recording](#turn-recording)
 - [The benchmark harness](#the-benchmark-harness)
+- [Recall without a model](#recall-without-a-model)
 - [Results against other approaches](#results-against-other-approaches)
 - [The replacement question](#the-replacement-question)
 - [Choosing a storage language](#choosing-a-storage-language)
@@ -119,6 +120,26 @@ Other corpora, each compared only with runs that used it:
 
 `--dream` adds a dry and a real dream run to a benchmark run, measured
 against the known correct answers.
+
+## Recall without a model
+
+The default corpus with the oracle at tier 2: no model, no GPU, the same
+result on every machine. It measures retrieval alone, on the current code.
+
+| Budget | Correct | Correct / 1k tokens | Tokens used |
+|---|---|---|---|
+| 150 | 0.56 | 5.45 | 102 |
+| 300 | 0.81 | 3.01 | 271 |
+| 600 | 1.00 | 1.95 | 514 |
+
+```bash
+python bench/run.py
+```
+
+**The tables of the next three sections were measured with earlier
+versions**, before a question's function words were left out, plurals were
+matched and a fact's statement was sent once in its handle. Compare the rows
+of one table with each other, not with the table above.
 
 ## Results against other approaches
 
@@ -369,15 +390,15 @@ No network, no model, no GPU:
 python -m pytest -n auto
 ```
 
-1842 passed, 8 skipped (perf tests apart) on a Windows laptop with 16
-workers: 1 min 40 s with pytest's temporary directory on an SSD, 4 min 14 s on
+3051 passed, 8 skipped (perf tests apart) on a Windows laptop with 16
+workers: about 3 min with pytest's temporary directory on an SSD, longer on
 a spinning disk (`--basetemp` picks the directory; the stores each test
 creates make the difference). The skipped tests compare the default token
 counter with `tiktoken`; they run in CI on Linux, where the encoding cache is
 warmed in a setup step, and skip wherever it is cold, since the suite never
 downloads.
 
-Coverage: 96 % of lines on `src/iifa/`, 100 % of branches on the budget
+Coverage: 97 % of lines on `src/iifa/`, 100 % of branches on the budget
 packer and the permission checks.
 
 ## Public datasets

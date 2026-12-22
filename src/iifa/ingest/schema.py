@@ -55,6 +55,8 @@ NAME_CHARS = 200
 STATEMENT_CHARS = 500
 QUOTE_CHARS = 1000
 NORM_CHARS = 200  # a value's comparison form
+CUE_COUNT = 8  # cues kept per fact
+CUE_CHARS = 40  # one cue: a short word or phrase
 SUMMARY_CHARS = 300
 
 COOCCURRENCE = "co_occurs"
@@ -204,6 +206,8 @@ class ProposedFact(_Item):
     value: str | None = Field(default=None, max_length=STATEMENT_CHARS)
     # the value's comparison form: compared, never shown nor searched
     value_norm: str | None = None
+    # the situations the fact serves in: searched and embedded, never shown
+    cues: list[str] = Field(default_factory=list)
     valid_from: str | None = Field(default=None, max_length=40)
     valid_to: str | None = Field(default=None, max_length=40)
     quote: str | None = Field(default=None, max_length=QUOTE_CHARS)
@@ -271,6 +275,20 @@ class ProposedFact(_Item):
         if not isinstance(value, str) or len(value) > STATEMENT_CHARS:
             return None
         return value
+
+    @field_validator("cues", mode="before")
+    @classmethod
+    def _cues(cls, value: Any) -> list[str]:
+        """Short flat texts, each once (case folded), at most ``CUE_COUNT``:
+        anything else is dropped alone, never the fact."""
+        if not isinstance(value, list):
+            return []
+        kept: dict[str, str] = {}
+        for item in value:
+            flat = _clean_text(item) if isinstance(item, str) else ""
+            if flat and len(flat) <= CUE_CHARS:
+                kept.setdefault(flat.casefold(), flat)
+        return list(kept.values())[:CUE_COUNT]
 
     @field_validator("value_norm")
     @classmethod

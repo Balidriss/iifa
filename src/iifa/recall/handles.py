@@ -181,11 +181,12 @@ def node_expansion(node: Node, facts: list[Fact], level: int, fact_count: int) -
 def fact_handle(
     fact: Fact, node: Node | None, why: str, now: datetime, expand_tokens: int
 ) -> dict[str, Any]:
-    title = f"{node.name} — {fact.statement}" if node else fact.statement
+    """The title names the subject (empty without one the reader may see, P9);
+    the line carries the statement, sent once."""
     handle = {
         "id": fact.id,
         "kind": "fact",
-        "title": one_line(title, TITLE_CHARS),
+        "title": one_line(node.name, TITLE_CHARS) if node else "",
         "line": one_line(fact.statement),
         "why": why,
         # an observation's age counts from the day it was observed

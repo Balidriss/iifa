@@ -8,7 +8,7 @@ change a score nor reveal its existence through one.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from iifa.store.repo import CorpusStats, Posting
@@ -25,8 +25,14 @@ class LexicalHit:
     terms: list[str] = field(default_factory=list)
 
 
-def bm25(postings: Iterable[Posting], stats: CorpusStats) -> list[LexicalHit]:
-    """Score documents from scope-filtered postings. Sorted by score, ties by id."""
+def bm25(
+    postings: Iterable[Posting],
+    stats: CorpusStats,
+    weights: Mapping[tuple[str, str], float] | None = None,
+) -> list[LexicalHit]:
+    """Score documents from scope-filtered postings. Sorted by score, ties by id.
+    ``weights``: a factor on what one (term, document) pair adds (a term
+    matched under another of its forms), 1 when not given."""
     by_term: dict[str, list[Posting]] = {}
     for posting in postings:
         by_term.setdefault(posting.term, []).append(posting)
@@ -39,6 +45,8 @@ def bm25(postings: Iterable[Posting], stats: CorpusStats) -> list[LexicalHit]:
         for p in term_postings:
             norm = K1 * (1 - B + B * p.ntok / avgdl)
             partial = idf * (p.tf * (K1 + 1)) / (p.tf + norm)
+            if weights is not None:
+                partial *= weights.get((term, p.doc_id), 1.0)
             hit = hits.get(p.doc_id)
             if hit is None:
                 hit = hits[p.doc_id] = LexicalHit(p.doc_id, p.kind, 0.0)

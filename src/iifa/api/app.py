@@ -99,6 +99,7 @@ def build_pipeline(settings: Settings) -> PipelineConfig:
         replacement_question=settings.replacement_question,
         restatement_question=settings.restatement_question,
         value_norm=settings.value_norm,
+        cues=settings.cues,
         intent=settings.extraction_intent,
         session_idle_minutes=settings.session_idle_minutes,
     )
